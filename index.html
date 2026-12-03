@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small Cap Holdings Grid</title>
+<style>
+  /* Layout: header + fund strip, tabs, then a full-width scrolling grid with sticky stock column and fund headers */
+  :root {
+    --bg: #ffffff; --panel: #f5f6f4; --fg: #1d2421; --muted: #5f6b66; --line: #dfe3e0;
+    --up-bg: #dff3e4; --up-fg: #11602f; --down-bg: #fbe2e0; --down-fg: #9b1c14; --new-bg: #c7ecd2; --gone-bg: #f6cdc9;
+    --accent: #1d2421; --bar-buy: #2e8b57; --bar-sell: #c2453b;
+    --font: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --font-num: "Segoe UI", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151917; --panel: #1e2421; --fg: #e8ece9; --muted: #9aa5a0; --line: #303834;
+      --up-bg: #173a24; --up-fg: #8fe0aa; --down-bg: #45201d; --down-fg: #f4a59d; --new-bg: #1d4a2d; --gone-bg: #5a2723;
+      --accent: #e8ece9; --bar-buy: #4fbf7f; --bar-sell: #e2675c; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); }
+  .wrap { padding: 20px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 18px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+  h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .lede { margin: 4px 0 0; color: var(--muted); max-width: 80ch; }
+  .lede b { color: var(--fg); font-weight: 600; }
+  .stamp { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .card .nm { font-weight: 600; }
+  .card .big { font-size: 19px; font-variant-numeric: tabular-nums; }
+  .card .sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .card.missing { opacity: .6; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; font: inherit; color: var(--muted); cursor: pointer; margin-bottom: -1px; }
+  .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); font-weight: 600; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+  .field input, .field select { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; max-width: 100%; }
+  .field input { width: 200px; }
+  .field select { max-width: 260px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { appearance: none; border: 0; background: var(--bg); color: var(--muted); font: inherit; padding: 6px 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .key { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; color: var(--muted); }
+  .sw { display: inline-block; padding: 1px 6px; border-radius: 3px; font-variant-numeric: tabular-nums; margin-right: 4px; border: 1px solid var(--line); }
+  .sw.same { background: var(--bg); color: var(--fg); }
+  .sw.up { background: var(--up-bg); color: var(--up-fg); border-color: transparent; }
+  .sw.down { background: var(--down-bg); color: var(--down-fg); border-color: transparent; }
+  .gridwrap { position: relative; }
+  .scroll { overflow: auto; max-height: 74vh; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); vertical-align: bottom; font-weight: 600; text-align: center; }
+  th.fund button { appearance: none; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; padding: 6px 4px; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  th.fund .d { color: var(--muted); font-weight: 400; font-size: 11px; }
+  th.fund.na .n { color: var(--muted); font-weight: 400; }
+  th.fund[aria-sort] .n { text-decoration: underline; text-underline-offset: 3px; }
+  .c-stock { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left; min-width: 160px; max-width: 190px; padding: 4px 8px; border-right: 1px solid var(--line); }
+  thead .c-stock { z-index: 3; background: var(--panel); }
+  .c-stock .nm { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 13px; }
+  .c-stock .sec.r3 { font-size: 11px; } .c-stock .ret { font-weight: 600; } .c-stock .rl { color: var(--muted); font-size: 11px; } .c-stock .ret.pos { color: var(--up-fg); } .c-stock .ret.neg { color: var(--down-fg); }
+  .c-stock .sec { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
+  .c-num { text-align: right; padding: 4px 6px; color: var(--muted); }
+  .c-num .u { color: var(--up-fg); } .c-num .dn { color: var(--down-fg); }
+  td.cell { text-align: center; min-width: 64px; height: 34px; padding: 0 4px; border-left: 1px solid var(--line); cursor: default; }
+  td.cell.up { background: var(--up-bg); color: var(--up-fg); font-weight: 600; }
+  td.cell.new { background: var(--new-bg); color: var(--up-fg); font-weight: 600; }
+  td.cell.down { background: var(--down-bg); color: var(--down-fg); font-weight: 600; }
+  td.cell.gone { background: var(--gone-bg); color: var(--down-fg); font-weight: 600; }
+  td.cell.split { color: var(--fg); }
+  td.cell .x { font-weight: 400; opacity: .8; }
+  td.cell .sh { font-size: 11px; font-weight: 600; margin-left: 2px; }
+  tbody tr:hover .c-stock { background: var(--panel); }
+  .tip { position: absolute; z-index: 5; pointer-events: none; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.15); border-radius: 8px; padding: 8px 10px; font-size: 12px; width: 250px; display: flex; flex-direction: column; gap: 2px; }
+  .tip .t { font-weight: 600; font-size: 13px; white-space: normal; }
+  .tip .m { color: var(--muted); }
+  .tip .row { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+  .tip .row span:first-child { color: var(--muted); }
+  .period { margin: 0; font-size: 14px; } .period b { font-weight: 600; } .period .o { color: var(--muted); font-size: 12px; }
+  .note { color: var(--muted); font-size: 12px; margin: 0; }
+  .flows { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+  .bar { display: grid; grid-template-columns: minmax(0, 1fr) 100px 70px; gap: 8px; align-items: center; padding: 3px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .bar .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .nm small { color: var(--muted); margin-left: 4px; }
+  .bar .fill { height: 10px; border-radius: 0 4px 4px 0; }
+  .bar .v { text-align: right; }
+  .fcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+  .fc { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+  .fc ul { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12px; }
+  .fc li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+  .fc li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fc .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 6px 0 2px; }
+  details { color: var(--muted); font-size: 12px; }
+  details p { max-width: 85ch; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Small cap holdings grid</h1>
+    <p class="lede" id="lede">Loading…</p>
+    <div class="stamp" id="stamp"></div>
+  </header>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-grid" aria-selected="true" aria-controls="p-grid">Holdings grid</button>
+    <button class="tab" role="tab" id="tab-changes" aria-selected="false" aria-controls="p-changes">Changes between dates</button>
+  </div>
+
+  <section id="p-grid" role="tabpanel" style="display:flex;flex-direction:column;gap:12px">
+    <div class="controls">
+      <label class="field">From <select id="ctl-from"></select></label>
+      <label class="field">Middle (optional) <select id="ctl-mid"></select></label>
+      <label class="field">To <select id="ctl-month"></select></label>
+      <div class="field">Show
+        <div class="seg" role="group" aria-label="Cell value">
+          <button data-unit="pct" aria-pressed="true">% of fund</button>
+          <button data-unit="cr" aria-pressed="false">₹ crore</button>
+          <button data-unit="qty" aria-pressed="false">Shares</button>
+        </div>
+      </div>
+      <label class="field">Find a stock <input id="ctl-q" type="search" placeholder="Name or ISIN" autocomplete="off"></label>
+      <label class="field">Sector <select id="ctl-sector"></select></label>
+      <label class="field">Held by
+        <select id="ctl-min">
+          <option value="1">Any fund</option><option value="2">2+ funds</option><option value="3">3+ funds</option>
+          <option value="5">5+ funds</option><option value="10">10+ funds</option>
+        </select>
+      </label>
+      <label class="field">Changes
+        <select id="ctl-chg">
+          <option value="">All rows</option><option value="any">Changed in any fund</option>
+          <option value="up">Bought by any fund</option><option value="down">Sold by any fund</option>
+        </select>
+      </label>
+      <label class="field">Sort by
+        <select id="ctl-sort">
+          <option value="count">Funds holding it</option><option value="buyers">Most funds buying</option>
+          <option value="sellers">Most funds selling</option><option value="onlybuy">Only buying (no fund sold)</option><option value="onlysell">Only selling (no fund bought)</option><option value="avg">Average weight</option>
+          <option value="total">Total ₹ crore</option><option value="name">Name A–Z</option>
+        </select>
+      </label>
+    </div>
+    <div class="key">
+      <span><span class="sw same">2.1</span>same number of shares as last filing</span>
+      <span><span class="sw up">2.40 ▲12%</span>shares increased, by 12% (new positions show "– → 2.40")</span>
+      <span><span class="sw down">4.48 ▼1.3%</span>shares reduced, by 1.3% (sold out shows "1.10 → –")</span>
+      <span>Colour and the ▲/▼ figure follow the share count, not the % weight or ₹ value, so a price move alone never turns a cell green or red. Switch Show to Shares to see the share counts as x → y. Pick a Middle month to split each cell: the left half is coloured by From → Middle, the right half by Middle → To. The % under each stock name is its share price return from From to To (month-end closing prices from Yahoo Finance, adjusted for splits and bonuses). With a Middle month it shows From → Middle, then Middle → To, = overall. Share counts are also restated for splits and bonuses, so those never look like buying. Hover over a fund's name to see its filing dates, and click it to sort by that fund.</span>
+    </div>
+    <p class="period" id="period"></p>
+    <div class="gridwrap" id="gridwrap">
+      <div class="scroll" id="scroll"></div>
+      <div class="tip" id="tip" role="tooltip" hidden></div>
+    </div>
+    <p class="note" id="count"></p>
+  </section>
+
+  <section id="p-changes" role="tabpanel" hidden style="display:flex;flex-direction:column;gap:16px">
+    <p class="note">Net buying is the change in shares since each fund's previous filing, valued at this month's price and added up across funds. It leaves out price moves, so it shows what fund managers actually bought and sold.</p>
+    <div class="flows" id="flows"></div>
+    <h2>Fund by fund</h2>
+    <div class="fcs" id="fcs"></div>
+  </section>
+
+  <details>
+    <summary>Where these numbers come from</summary>
+    <p>Each fund house publishes every scheme's full portfolio within about 10 days of month end, as SEBI requires. These figures are read from those monthly Excel files (holdings are the same across Regular and Direct plans). Stocks are matched across fund houses by ISIN. Only equity shares are shown; cash, T-bills, TREPS and derivatives are left out, so a fund's column adds up to its equity share, not 100%. AUM is the scheme's total net assets in the same file. The date under each fund is the "as on" date printed in its filing.</p>
+    <p id="coverage"></p>
+  </details>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  const D = window.SCG_DATA;
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const fmtMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return MONTHS[m - 1] + ' ' + y; };
+  const fmtDate = (iso) => { if (!iso) return '—'; const [y, m, d] = iso.split('-').map(Number); return d + ' ' + MONTHS[m - 1].slice(0, 3) + ' ' + String(y).slice(2); };
+  const nf = (v, d) => v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const fmtCr = (v) => v >= 100 ? nf(v, 0) : v >= 10 ? nf(v, 1) : nf(v, 2);
+  const fmtQty = (v) => v >= 1e7 ? nf(v / 1e7, 2) + ' cr' : v >= 1e5 ? nf(v / 1e5, 1) + ' L' : nf(v, 0);
+  const fmtVal = (c, unit) => !c ? '–' : unit === 'cr' ? fmtCr(c.cr) : unit === 'qty' ? fmtQty(c.qty) : nf(c.pct, 2);
+  const pctChg = (a, b) => (b / a - 1);
+
+  if (!D) { $('#lede').textContent = 'The data file (data.js) is missing from this folder.'; return; }
+
+  // ---- model
+  const byMonth = new Map(), stocks = new Map();
+  for (const [ym, fund, isin, pct, cr, qty] of D.h) {
+    if (!byMonth.has(ym)) byMonth.set(ym, new Map());
+    const mm = byMonth.get(ym); if (!mm.has(fund)) mm.set(fund, new Map());
+    mm.get(fund).set(isin, { pct, cr, qty });
+  }
+  for (const k in D.stocks) stocks.set(k, { name: D.stocks[k][0], sector: D.stocks[k][1] || 'Other' });
+  const months = Array.from(byMonth.keys()).sort();
+  const latest = (f) => { const ks = Object.keys(f.months).sort(); return f.months[ks[ks.length - 1]]; };
+  const funds = D.funds.slice().sort((a, b) => (latest(b).aum || 0) - (latest(a).aum || 0));
+  const sectors = Array.from(new Set(Array.from(stocks.values()).map((s) => s.sector))).sort();
+
+  const S = { month: months[months.length - 1], from: months[months.length - 2] || null, mid: '', unit: 'pct', q: '', sector: '', min: 1, chg: '', sort: 'count', fund: null };
+
+  function view() {
+    const M = S.month, P = S.from && S.from < M ? S.from : null, Q = P && S.mid && S.mid > P && S.mid < M ? S.mid : null;
+    const cur = byMonth.get(M) || new Map(), prev = P ? (byMonth.get(P) || new Map()) : new Map(), midm = Q ? (byMonth.get(Q) || new Map()) : null;
+    const moved = (a, b) => Math.abs(b - a) > Math.max(1, a * 0.0005); // ignore rounding from split/bonus restatement
+    const cmp = (a, b) => !a && !b ? null : !a ? 'new' : !b ? 'gone' : !moved(a.qty, b.qty) ? 'same' : b.qty > a.qty ? 'up' : 'down';
+    const rows = new Map();
+    const row = (isin) => { if (!rows.has(isin)) rows.set(isin, { isin, ...stocks.get(isin), cells: new Map(), count: 0, sumPct: 0, total: 0, buyers: 0, sellers: 0 }); return rows.get(isin); };
+    for (const f of funds) {
+      const ch = cur.get(f.short), ph = prev.get(f.short);
+      if (!ch) continue;
+      for (const [isin, c] of ch) {
+        const r = row(isin), p = ph ? ph.get(isin) : undefined;
+        let st = 'same';
+        if (ph) { if (!p) st = 'new'; else if (moved(p.qty, c.qty)) st = c.qty > p.qty ? 'up' : 'down'; }
+        else st = 'nocompare';
+        const cell = { cur: c, prev: p, st };
+        if (Q && ph && midm.get(f.short)) { const q = midm.get(f.short).get(isin); cell.mid = q; cell.st1 = cmp(p, q); cell.st2 = cmp(q, c); }
+        r.cells.set(f.short, cell);
+        r.count++; r.sumPct += c.pct; r.total += c.cr;
+        if (st === 'new' || st === 'up') r.buyers++; if (st === 'down') r.sellers++;
+      }
+      if (ph) for (const [isin, p] of ph) {
+        if (ch.has(isin)) continue;
+        const r = row(isin), cell = { cur: null, prev: p, st: 'gone' };
+        if (Q && midm.get(f.short)) { const q = midm.get(f.short).get(isin); cell.mid = q; cell.st1 = cmp(p, q); cell.st2 = cmp(q, null); }
+        r.cells.set(f.short, cell); r.sellers++;
+      }
+    }
+    const px = (mm, isin) => { const a = []; for (const fm of mm.values()) { const h = fm.get(isin); if (h && h.qty > 0 && h.cr > 0) a.push(h.cr / h.qty); } if (!a.length) return null; a.sort((x, y) => x - y); return a[a.length >> 1]; };
+    const list = Array.from(rows.values());
+    // returns: Yahoo month-end close where we have it, else the price implied by the funds' own value / shares
+    const price = (ym, mm, isin) => (D.px && D.px[isin] && D.px[isin][ym]) || px(mm, isin);
+    const ret = (a, b) => a && b ? b / a - 1 : null;
+    if (P) for (const r of list) {
+      const a = price(P, prev, r.isin), b = price(M, cur, r.isin); r.ret = ret(a, b);
+      if (Q) { const q = price(Q, midm, r.isin); r.ret1 = ret(a, q); r.ret2 = ret(q, b); }
+    }
+    for (const r of list) r.avg = r.count ? r.sumPct / r.count : 0;
+    return { M, P, Q, cur, prev, rows: list };
+  }
+
+  function filtered(v) {
+    let rows = v.rows.filter((r) => r.count >= S.min || (S.min === 1 && r.count === 0));
+    if (S.sector) rows = rows.filter((r) => r.sector === S.sector);
+    if (S.q) rows = rows.filter((r) => r.name.toLowerCase().includes(S.q) || r.isin.toLowerCase().includes(S.q));
+    if (S.chg === 'any') rows = rows.filter((r) => r.buyers + r.sellers > 0);
+    if (S.chg === 'up') rows = rows.filter((r) => r.buyers > 0);
+    if (S.chg === 'down') rows = rows.filter((r) => r.sellers > 0);
+    if (S.sort === 'onlybuy') rows = rows.filter((r) => r.buyers > 0 && r.sellers === 0);
+    if (S.sort === 'onlysell') rows = rows.filter((r) => r.sellers > 0 && r.buyers === 0);
+    const key = S.unit;
+    const cv = (r, f) => { const c = r.cells.get(f); return c && c.cur ? c.cur[key] : -1; };
+    if (S.fund) rows.sort((a, b) => cv(b, S.fund) - cv(a, S.fund) || b.count - a.count);
+    else if (S.sort === 'buyers' || S.sort === 'onlybuy') rows.sort((a, b) => b.buyers - a.buyers || b.count - a.count);
+    else if (S.sort === 'sellers' || S.sort === 'onlysell') rows.sort((a, b) => b.sellers - a.sellers || b.count - a.count);
+    else if (S.sort === 'avg') rows.sort((a, b) => b.avg - a.avg);
+    else if (S.sort === 'total') rows.sort((a, b) => b.total - a.total);
+    else if (S.sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
+    else rows.sort((a, b) => b.count - a.count || b.sumPct - a.sumPct);
+    return rows;
+  }
+
+  // ---- header + cards
+  function drawHeader(v) {
+    const held = v.rows.filter((r) => r.count > 0);
+    const common = held.filter((r) => r.count >= 2).length;
+    const top = held.slice().sort((a, b) => b.count - a.count || b.sumPct - a.sumPct)[0];
+    const lede = $('#lede'); lede.replaceChildren();
+    const b = (t) => el('b', null, t);
+    lede.append('In ', b(fmtMonth(v.M)), ', ', b(nf(common, 0)), ' stocks were held by two or more of the ', b(String(funds.length)), ' funds shown. The most widely held was ', b(top ? top.name : '—'), top ? ' (in ' + top.count + ' funds, ' + nf(top.avg, 1) + '% average weight).' : '.');
+    $('#stamp').textContent = 'Data last updated ' + fmtDate(D.generated) + '.';
+    const cards = $('#cards'); cards.replaceChildren();
+    for (const f of funds) {
+      const i = f.months[v.M], p = v.P ? f.months[v.P] : null;
+      const c = el('div', 'card'); const n = el('div', 'nm', f.short); n.title = f.name; c.append(n);
+      if (!i) { c.classList.add('missing'); c.append(el('div', 'sub', fmtMonth(v.M) + ' not published yet')); cards.append(c); continue; }
+      c.append(el('div', 'big', '₹' + nf(i.aum, 0) + ' cr'));
+      c.append(el('div', 'sub', 'AUM' + (p ? ', ' + (i.aum >= p.aum ? '+' : '') + nf(pctChg(p.aum, i.aum) * 100, 1) + '% vs last' : '')));
+      c.append(el('div', 'sub', i.n + ' stocks · ' + nf(i.eq, 1) + '% equity'));
+      c.append(el('div', 'sub', 'As on ' + fmtDate(i.asof)));
+      cards.append(c);
+    }
+  }
+
+  // ---- grid
+  const tip = $('#tip'), wrap = $('#gridwrap'), scroll = $('#scroll');
+  function drawGrid(v) {
+    const rows = filtered(v);
+    const table = el('table'); table.setAttribute('aria-label', 'Stocks held by each fund, ' + fmtMonth(v.M));
+    const hr = table.createTHead().insertRow();
+    hr.append(el('th', 'c-stock', 'Stock'), el('th', 'c-num', 'Funds'), el('th', 'c-num', 'Buy / sell'), el('th', 'c-num', 'Avg %'));
+    for (const f of funds) {
+      const th = el('th', 'fund'); const bt = el('button'); bt.dataset.fund = f.short;
+      const i = f.months[v.M], p = v.P ? f.months[v.P] : null;
+      bt.title = f.name + (i ? '\nThis filing: ' + fmtDate(i.asof) : '') + (p ? '\nCompared with: ' + fmtDate(p.asof) : '') + '\nClick to sort by this fund';
+      bt.append(el('span', 'n', f.short)); if (!i) { th.classList.add('na'); bt.title = f.name + '\n' + fmtMonth(v.M) + ' not published yet'; }
+      if (S.fund === f.short) th.setAttribute('aria-sort', 'descending');
+      th.append(bt); hr.append(th);
+    }
+    const tb = table.createTBody();
+    for (const r of rows) {
+      const tr = tb.insertRow();
+      const h = el('th', 'c-stock'); h.scope = 'row';
+      const nm = el('span', 'nm', r.name); nm.title = r.name + ' · ' + r.isin;
+      const sec = el('span', 'sec', r.sector);
+      const rs = (x) => { const e = el('span', 'ret ' + (x == null ? '' : x >= 0 ? 'pos' : 'neg'), x == null ? '–' : (x >= 0 ? '+' : '') + nf(x * 100, 1) + '%'); return e; };
+      if (v.Q && (r.ret1 != null || r.ret2 != null || r.ret != null)) {
+        sec.classList.add('r3'); sec.replaceChildren(rs(r.ret1), el('span', 'rl', ' → '), rs(r.ret2), el('span', 'rl', ' = '), rs(r.ret));
+        sec.title = 'Share price return: ' + fmtMonth(v.P) + ' → ' + fmtMonth(v.Q) + ', then ' + fmtMonth(v.Q) + ' → ' + fmtMonth(v.M) + ', = overall. Sector: ' + r.sector;
+      } else if (r.ret != null) { const rt = rs(r.ret); sec.title = 'Share price return ' + fmtMonth(v.P) + ' → ' + fmtMonth(v.M) + '. Sector: ' + r.sector; sec.prepend(rt, ' · '); }
+      h.append(nm, sec); tr.append(h);
+      tr.append(el('td', 'c-num', String(r.count)));
+      const bs = el('td', 'c-num');
+      if (r.buyers) bs.append(el('span', 'u', '▲' + r.buyers)); if (r.buyers && r.sellers) bs.append(' ');
+      if (r.sellers) bs.append(el('span', 'dn', '▼' + r.sellers)); if (!r.buyers && !r.sellers) bs.textContent = '–';
+      tr.append(bs);
+      tr.append(el('td', 'c-num', r.count ? nf(r.avg, 1) : '–'));
+      for (const f of funds) {
+        const td = tr.insertCell(); td.className = 'cell';
+        const c = r.cells.get(f.short); if (!c) continue;
+        td.classList.add(c.st);
+        if (c.st1 !== undefined) { const bg = (x) => ({ up: 'var(--up-bg)', new: 'var(--new-bg)', down: 'var(--down-bg)', gone: 'var(--gone-bg)' }[x] || 'transparent'); td.style.background = 'linear-gradient(90deg,' + bg(c.st1) + ' 50%,' + bg(c.st2) + ' 50%)'; td.classList.add('split'); }
+        if (c.st === 'same' || c.st === 'nocompare') td.textContent = fmtVal(c.cur, S.unit);
+        else if ((c.st === 'up' || c.st === 'down') && S.unit !== 'qty') {
+          // colour follows the share count; show the share change beside the value so a price-driven weight move can't contradict the colour
+          const ch = pctChg(c.prev.qty, c.cur.qty) * 100, a = Math.abs(ch);
+          td.append(fmtVal(c.cur, S.unit), ' ', el('span', 'sh', (ch > 0 ? '▲' : '▼') + (a >= 10 ? nf(a, 0) : nf(a, 1)) + '%'));
+        }
+        else { td.append(el('span', 'x', fmtVal(c.prev, S.unit)), ' → ', fmtVal(c.cur, S.unit)); }
+        td.dataset.isin = r.isin; td.dataset.fund = f.short;
+      }
+    }
+    if (!rows.length) { const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = funds.length + 4; td.className = 'c-num'; td.textContent = 'No stocks match these filters.'; }
+    scroll.replaceChildren(table); tip.hidden = true;
+    const held = v.rows.filter((x) => x.count > 0).length;
+    { // filing dates shown once above the table: the most common pair, plus any fund that differs
+      const pr = $('#period'); pr.replaceChildren(); const tally = new Map(), odd = [], none = [];
+      for (const f of funds) { const i = f.months[v.M], p = v.P ? f.months[v.P] : null; if (!i) { none.push(f.short); continue; }
+        const q = v.Q ? f.months[v.Q] : null; const k = (p ? fmtDate(p.asof) + ' → ' : '') + (q ? fmtDate(q.asof) + ' → ' : '') + fmtDate(i.asof); tally.set(k, (tally.get(k) || []).concat(f.short)); }
+      const main = [...tally.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+      if (main) { pr.append(v.P ? 'Comparing filings ' : 'Filings as on ', el('b', null, main[0]), '.');
+        const extra = [...tally.entries()].filter((e) => e[0] !== main[0]).map((e) => e[1].join(', ') + ': ' + e[0]);
+        if (none.length) extra.push(none.join(', ') + ': ' + fmtMonth(v.M) + ' not out yet');
+        if (extra.length) pr.append(' ', el('span', 'o', 'Different dates: ' + extra.join(' · ')));
+      }
+    }
+    $('#count').textContent = 'Showing ' + nf(rows.length, 0) + ' rows. ' + nf(held, 0) + ' stocks are held in ' + fmtMonth(v.M) + (v.P ? '; rows with only red cells were sold out since ' + fmtMonth(v.P) + '.' : '.');
+    S._v = v;
+  }
+  function showTip(td) {
+    if (!td || !td.dataset.isin) { tip.hidden = true; return; }
+    const v = S._v, r = v.rows.find((x) => x.isin === td.dataset.isin); const f = funds.find((x) => x.short === td.dataset.fund);
+    const c = r.cells.get(f.short), i = f.months[v.M], p = v.P ? f.months[v.P] : null;
+    const add = (k, val) => { const d = el('div', 'row'); d.append(el('span', null, k), el('span', null, val)); return d; };
+    const label = { same: 'No change in shares', up: 'Shares increased', down: 'Shares reduced', new: 'New position', gone: 'Sold out', nocompare: 'No earlier filing loaded' }[c.st];
+    const parts = [el('div', 't', r.name), el('div', 'm', f.short + ' · ' + label)];
+    const col = (x, d) => x ? nf(x.pct, 2) + '%  ·  ₹' + fmtCr(x.cr) + ' cr' : '–';
+    if (c.prev) parts.push(add(p ? fmtDate(p.asof) : 'Before', col(c.prev)), add('', c.prev ? fmtQty(c.prev.qty) + ' shares' : ''));
+    if (v.Q && c.st1 !== undefined) { const q = f.months[v.Q]; parts.push(add(q ? fmtDate(q.asof) : fmtMonth(v.Q), col(c.mid)), add('', c.mid ? fmtQty(c.mid.qty) + ' shares' : 'not held')); }
+    if (c.cur) parts.push(add(i ? fmtDate(i.asof) : 'Now', col(c.cur)), add('', fmtQty(c.cur.qty) + ' shares'));
+    if (c.cur && c.prev) parts.push(add('Share change', (c.cur.qty >= c.prev.qty ? '+' : '') + nf(pctChg(c.prev.qty, c.cur.qty) * 100, 1) + '%'));
+    tip.replaceChildren(...parts); tip.hidden = false;
+    const er = wrap.getBoundingClientRect(), rr = td.getBoundingClientRect();
+    let x = rr.right - er.left + 6, y = rr.top - er.top;
+    if (x + 260 > wrap.clientWidth) x = Math.max(0, rr.left - er.left - 256);
+    if (y + tip.offsetHeight > wrap.clientHeight) y = Math.max(0, wrap.clientHeight - tip.offsetHeight);
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  scroll.addEventListener('mouseover', (e) => showTip(e.target.closest('td.cell')));
+  scroll.addEventListener('mouseleave', () => { tip.hidden = true; });
+  scroll.addEventListener('scroll', () => { tip.hidden = true; });
+  scroll.addEventListener('click', (e) => {
+    const td = e.target.closest('td.cell'); if (td) { showTip(td); return; }
+    const b = e.target.closest('th.fund button'); if (b) { S.fund = S.fund === b.dataset.fund ? null : b.dataset.fund; drawGrid(S._v); }
+  });
+
+  // ---- changes tab
+  function drawChanges(v) {
+    const flows = $('#flows'), fcs = $('#fcs');
+    if (!v.P) { flows.replaceChildren(el('p', 'note', 'There is no earlier month loaded to compare ' + fmtMonth(v.M) + ' with.')); fcs.replaceChildren(); return; }
+    const list = v.rows.map((r) => {
+      let amt = 0;
+      for (const c of r.cells.values()) {
+        if (c.st === 'nocompare') continue;
+        if (c.cur && c.cur.qty) amt += (c.cur.qty - (c.prev ? c.prev.qty : 0)) * (c.cur.cr / c.cur.qty);
+        else if (c.prev) amt -= c.prev.cr;
+      }
+      return { r, amt };
+    });
+    const buys = list.filter((x) => x.amt > 0.01).sort((a, b) => b.amt - a.amt).slice(0, 15);
+    const sells = list.filter((x) => x.amt < -0.01).sort((a, b) => a.amt - b.amt).slice(0, 15);
+    const max = Math.max(1, ...buys.map((x) => x.amt), ...sells.map((x) => -x.amt));
+    const block = (title, items, color, buy) => {
+      const w = el('div'); w.append(el('h3', null, title));
+      for (const x of items) {
+        const row = el('div', 'bar'); const n = el('div', 'nm', x.r.name); n.append(el('small', null, buy ? x.r.buyers + ' buying' : x.r.sellers + ' selling'));
+        const t = el('div'); const f = el('div', 'fill'); f.style.width = Math.max(2, Math.abs(x.amt) / max * 100) + '%'; f.style.background = color; t.append(f);
+        row.append(n, t, el('div', 'v', (buy ? '+' : '−') + '₹' + fmtCr(Math.abs(x.amt)))); w.append(row);
+      }
+      if (!items.length) w.append(el('p', 'note', 'None.'));
+      return w;
+    };
+    flows.replaceChildren(block('Most net buying, ' + fmtMonth(v.P) + ' → ' + fmtMonth(v.M) + ' (₹ crore)', buys, 'var(--bar-buy)', true), block('Most net selling, ' + fmtMonth(v.P) + ' → ' + fmtMonth(v.M) + ' (₹ crore)', sells, 'var(--bar-sell)', false));
+    fcs.replaceChildren(...funds.map((f) => {
+      const c = el('div', 'fc'); c.append(el('h3', null, f.short));
+      const cur = v.cur.get(f.short), prev = v.prev.get(f.short);
+      if (!cur || !prev) { c.append(el('p', 'note', 'Needs both ' + fmtMonth(v.P) + ' and ' + fmtMonth(v.M) + ' filings.')); return c; }
+      const added = [...cur].filter(([i]) => !prev.has(i)).map(([i, x]) => [stocks.get(i).name, x.pct]).sort((a, b) => b[1] - a[1]);
+      const gone = [...prev].filter(([i]) => !cur.has(i)).map(([i, x]) => [stocks.get(i).name, x.pct]).sort((a, b) => b[1] - a[1]);
+      const lst = (label, items) => {
+        c.append(el('div', 'lbl', label + ' (' + items.length + ')')); const ul = el('ul');
+        for (const [n, p] of items.slice(0, 8)) { const li = el('li'); li.append(el('span', null, n), el('span', null, nf(p, 2) + '%')); ul.append(li); }
+        if (items.length > 8) ul.append(el('li', null, '+ ' + (items.length - 8) + ' more')); if (!items.length) ul.append(el('li', null, 'None'));
+        c.append(ul);
+      };
+      lst('New positions', added); lst('Sold out (weight before)', gone);
+      return c;
+    }));
+  }
+
+  // ---- controls
+  const mSel = $('#ctl-month');
+  for (const ym of months.slice().reverse()) mSel.append(new Option(fmtMonth(ym), ym));
+  mSel.value = S.month;
+  const fSel = $('#ctl-from'), qSel = $('#ctl-mid');
+  for (const ym of months.slice().reverse()) fSel.append(new Option(fmtMonth(ym), ym));
+  qSel.append(new Option('None', '')); for (const ym of months.slice().reverse()) qSel.append(new Option(fmtMonth(ym), ym));
+  fSel.value = S.from || months[0];
+  const fixDates = () => { // keep From < Middle < To; when To moves past From, From follows to the month before
+    if (!(S.from < S.month)) { const i = months.indexOf(S.month); S.from = i > 0 ? months[i - 1] : null; fSel.value = S.from || ''; }
+    if (S.mid && !(S.mid > S.from && S.mid < S.month)) { S.mid = ''; qSel.value = ''; } };
+  fSel.addEventListener('change', () => { S.from = fSel.value; if (!(S.from < S.month)) { S.month = months[Math.min(months.length - 1, months.indexOf(S.from) + 1)]; mSel.value = S.month; } fixDates(); all(); });
+  qSel.addEventListener('change', () => { S.mid = qSel.value; fixDates(); all(); });
+  const sSel = $('#ctl-sector'); sSel.append(new Option('All sectors', ''), ...sectors.map((s) => new Option(s, s)));
+  function all() { const v = view(); drawHeader(v); drawGrid(v); drawChanges(v); }
+  mSel.addEventListener('change', () => { S.month = mSel.value; fixDates(); all(); });
+  sSel.addEventListener('change', () => { S.sector = sSel.value; drawGrid(S._v); });
+  $('#ctl-q').addEventListener('input', (e) => { S.q = e.target.value.trim().toLowerCase(); drawGrid(S._v); });
+  $('#ctl-min').addEventListener('change', (e) => { S.min = +e.target.value; drawGrid(S._v); });
+  $('#ctl-chg').addEventListener('change', (e) => { S.chg = e.target.value; drawGrid(S._v); });
+  $('#ctl-sort').addEventListener('change', (e) => { S.sort = e.target.value; S.fund = null; drawGrid(S._v); });
+  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+    S.unit = b.dataset.unit; document.querySelectorAll('.seg button').forEach((o) => o.setAttribute('aria-pressed', String(o === b))); drawGrid(S._v);
+  }));
+  const tabs = document.querySelectorAll('.tab');
+  tabs.forEach((t) => t.addEventListener('click', () => tabs.forEach((o) => { const on = o === t; o.setAttribute('aria-selected', String(on)); document.getElementById(o.getAttribute('aria-controls')).hidden = !on; })));
+  $('#coverage').textContent = 'Funds included: ' + funds.map((f) => f.name).join(', ') + '.';
+  all();
+})();
+</script>
+</body>
+</html>
