@@ -207,7 +207,9 @@
   const funds = D.funds.slice().sort((a, b) => (latest(b).aum || 0) - (latest(a).aum || 0));
   const sectors = Array.from(new Set(Array.from(stocks.values()).map((s) => s.sector))).sort();
 
-  const S = { month: months[months.length - 1], from: months[months.length - 2] || null, mid: '', unit: 'pct', q: '', sector: '', min: 1, chg: '', sort: 'count', fund: null };
+  // default to the latest month that at least half the funds have filed (a new month starts with one or two early filers)
+  const fullM = months.slice().reverse().find((m) => (byMonth.get(m) || new Map()).size >= D.funds.length / 2) || months[months.length - 1];
+  const S = { month: fullM, from: months[months.indexOf(fullM) - 1] || null, mid: '', unit: 'pct', q: '', sector: '', min: 1, chg: '', sort: 'count', fund: null };
 
   function view() {
     const M = S.month, P = S.from && S.from < M ? S.from : null, Q = P && S.mid && S.mid > P && S.mid < M ? S.mid : null;
